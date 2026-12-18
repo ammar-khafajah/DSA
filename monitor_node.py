@@ -1,4 +1,6 @@
 import argparse
+import os
+os.system("")
 import json
 import threading
 import time
@@ -58,26 +60,42 @@ class PoleMonitor:
 
     def on_message(self, client, userdata, message):
         try:
-            payload = json.loads(message.payload.decode("utf-8"))
+            raw_text = message.payload.decode("utf-8").strip()
         except UnicodeDecodeError:
             print(f"[{format_timestamp(None)}] Invalid UTF-8 payload on {message.topic}")
             return
-        except json.JSONDecodeError:
-            print(f"[{format_timestamp(None)}] Invalid JSON payload on {message.topic}")
-            return
 
-        if "/status" in message.topic:
-            pole_id = payload.get("pole_id", "unknown")
-            status = payload.get("status", "UNKNOWN")
-            print(
-                f"[{format_timestamp(None)}] STATUS  pole={pole_id} "
-                f"status={status} topic={message.topic}"
-            )
-            if status.upper() == "ONLINE":
+        # Part 3: Handle plain-text LWT/status messages ("ONLINE" / "OFFLINE")
+        if message.topic.endswith("/status"):
+            parts = message.topic.split("/")
+            pole_id = parts[2] if len(parts) > 2 else "unknown"
+            status = raw_text.upper()
+
+            retained = " (retained)" if message.retain else ""
+            if status == "OFFLINE":
+                print(
+                    f"\033[91m[{format_timestamp(None)}] [ALERT] CRITICAL: pole={pole_id} "
+    f"is OFFLINE{retained} (topic={message.topic})\033[0m"
+                )
+                self.offline_poles.add(pole_id)
+            elif status == "ONLINE":
+                print(
+                    f"[{format_timestamp(None)}] [INFO]  pole={pole_id} "
+                    f"is ONLINE{retained} (topic={message.topic})"
+                )
                 self.last_seen[pole_id] = time.monotonic()
                 self.offline_poles.discard(pole_id)
-            elif status.upper() == "OFFLINE":
-                self.offline_poles.add(pole_id)
+            else:
+                print(
+                    f"[{format_timestamp(None)}] STATUS  pole={pole_id} "
+                    f"status={raw_text}{retained} topic={message.topic}"
+                )
+            return
+
+        try:
+            payload = json.loads(raw_text)
+        except json.JSONDecodeError:
+            print(f"[{format_timestamp(None)}] Invalid JSON payload on {message.topic}")
             return
 
         missing = REQUIRED_FIELDS - payload.keys()
@@ -128,8 +146,8 @@ class PoleMonitor:
             for pole_id, last_seen in list(self.last_seen.items()):
                 if now - last_seen > self.offline_timeout and pole_id not in self.offline_poles:
                     print(
-                        f"[{format_timestamp(None)}] OFFLINE pole={pole_id} "
-                        f"(no update for {self.offline_timeout} seconds)"
+                        f"[{format_timestamp(None)}] [ALERT] pole={pole_id} "
+                        f"marked OFFLINE (no update for {self.offline_timeout} seconds)"
                     )
                     self.offline_poles.add(pole_id)
             time.sleep(1)
