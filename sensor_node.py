@@ -20,10 +20,32 @@ PORT = args.port
 POLE_ID = args.pole_id
 KEEPALIVE = args.keepalive
 TOPIC = f"smartcity/poles/{POLE_ID}/telemetry"
+# Topic used by the central controller to send lighting commands.
+COMMAND_TOPIC = f"smartcity/poles/{POLE_ID}/command"
 
 # Called by the client when it connects to the broker.
 def on_connect(client, userdata, flags, reason_code, properties):
     print(f"Connected, reason code: {reason_code}")
+    # Subscribe to our dedicated lighting command topic (QoS 1).
+    client.subscribe(COMMAND_TOPIC, qos=1)
+    print(f"Subscribed to {COMMAND_TOPIC} (QoS 1)")
+
+# Keeps the last command so we only log real state transitions.
+last_command = {"value": None}
+
+# Called when a lighting command arrives from the central controller.
+def on_command(client, userdata, message):
+    command = message.payload.decode("utf-8", errors="replace").strip()
+    previous = last_command["value"]
+    if command == previous:
+        return
+    last_command["value"] = command
+    retained = " (retained)" if message.retain else ""
+    print(
+        f"[{datetime.now():%H:%M:%S}] LIGHTING TRANSITION: "
+        f"{previous or 'INITIAL'} -> {command}{retained} "
+        f"topic={message.topic}"
+    )
 
 # Generate one set of sample readings.
 def make_payload():
@@ -38,8 +60,9 @@ def make_payload():
 # Set up an MQTT client for this pole.
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                      client_id=f"sensor_{POLE_ID}")
-# Register the connection callback.
+# Register the connection callback and the lighting command handler.
 client.on_connect = on_connect
+client.on_message = on_command
 # Connect to the broker.
 client.connect(BROKER, PORT, keepalive=KEEPALIVE)
 # Keep MQTT traffic running in the background while we publish.

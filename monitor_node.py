@@ -101,6 +101,27 @@ class PoleMonitor:
             f"motion={payload['motion_detected']} temperature={payload['temperature_c']}C"
         )
 
+        # Closed-loop control: evaluate the lighting rule and command the pole.
+        self.control_lighting(pole_id, payload["ambient_lux"], payload["motion_detected"])
+
+    def control_lighting(self, pole_id, ambient_lux, motion_detected):
+        """Apply the lighting rule and publish the command with retain=True."""
+        if ambient_lux < 400 and motion_detected:
+            command = "ON_100"
+        elif ambient_lux < 400:
+            command = "DIM_20"
+        else:
+            command = "OFF"
+
+        topic = f"smartcity/poles/{pole_id}/command"
+        # retain=True: a rebooting pole immediately receives its latest state.
+        self.client.publish(topic, command, qos=1, retain=True)
+        print(
+            f"[{format_timestamp(None)}] COMMAND pole={pole_id} "
+            f"lux={ambient_lux} motion={motion_detected} -> {command} "
+            f"(topic={topic}, retain=True)"
+        )
+
     def watch_offline_poles(self):
         while not self.stop_event.is_set():
             now = time.monotonic()
